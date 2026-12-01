@@ -32,4 +32,39 @@ $("v2pull").onclick=()=>run(async()=>{checked=false;const member=await api("/res
 $("v2push").onclick=()=>run(async()=>{if(!checked)return;if(!confirm("Đẩy toàn bộ dữ liệu trên thiết bị lên không gian chung?"))return;ensure();let rows;if(version===null){rows=await api("/rest/v1/sowers_workspace",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({id:"sowers",version:1,payload:d})})}else{rows=await api("/rest/v1/sowers_workspace?id=eq.sowers&version=eq."+encodeURIComponent(version),{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({version:Number(version)+1,payload:d,updated_at:new Date().toISOString()})})}if(!rows?.length){checked=false;throw Error("Có phiên bản mới hoặc quyền không đủ. Sao lưu và kiểm tra dữ liệu chung trước khi thử lại.")}version=rows[0].version;msg("Đã lưu phiên bản "+version+".")});
 $("v2logout").onclick=()=>run(async()=>{try{await api("/auth/v1/logout",{method:"POST"})}finally{token="";version=null;checked=false;msg("Đã kết thúc phiên đăng nhập trong trình duyệt. Dữ liệu cục bộ vẫn còn.")}});
 msg(valid?"Đăng nhập bằng tài khoản đã được cấp quyền.":"Chưa có cấu hình Supabase hợp lệ.");controls();render();
+const activation = new URLSearchParams(location.hash.slice(1));
+const activationToken = activation.get("access_token");
+if (valid && activationToken && ["invite", "recovery"].includes(activation.get("type"))) {
+  history.replaceState(null, "", location.pathname + location.search);
+  document.querySelector('[data-tab="10"]').click();
+  const form = document.createElement("form");
+  form.className = "card";
+  form.innerHTML = '<div class="field"><label>Mật khẩu mới<input type="password" autocomplete="new-password" minlength="8" required></label></div><button>Lưu mật khẩu</button>';
+  $("v2login").before(form);
+  $("v2login").hidden = true;
+  msg("Đặt mật khẩu để kích hoạt tài khoản SOWERS.");
+  form.onsubmit = event => {
+    event.preventDefault();
+    run(async () => {
+      const button = form.querySelector("button");
+      const input = form.querySelector("input");
+      button.disabled = true;
+      try {
+        await api("/auth/v1/user", {
+          method: "PUT",
+          headers: {Authorization: "Bearer " + activationToken},
+          body: JSON.stringify({password: input.value})
+        });
+        token = activationToken;
+        form.remove();
+        $("v2login").hidden = false;
+        msg("Đã đặt mật khẩu. Chọn Tải dữ liệu chung để bắt đầu.");
+      } finally {
+        input.value = "";
+        button.disabled = false;
+      }
+    });
+  };
+}
+
 })();
