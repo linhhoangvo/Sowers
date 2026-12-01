@@ -144,27 +144,34 @@ function restoreDraft(row) {
   redraw();
   void flush();
 }
-function addLinhEmbroideryFrames(payload) {
-  const materials = payload.materialCatalog;
-  if (!Array.isArray(materials) || payload.linhEmbroideryFramesRecorded) return payload;
-  const existing = materials.some(item => {
-    const name = (item.name || "").trim().toLocaleLowerCase("vi");
-    return item.id === "mat-linh-embroidery-frames" || /^khung thêu(?:$|[\s,(–-])/.test(name);
-  });
-  const frames = {
-    id: "mat-linh-embroidery-frames",
-    group: "Thêu tay",
-    name: "Khung thêu",
-    price: 38000,
-    qty: 4,
-    note: "Linh mua, thực trả 152.000đ cho 4 khung"
-  };
-  return {...payload, linhEmbroideryFramesRecorded: true, materialCatalog: existing ? materials : [...materials, frames]};
+const linhInventoryPurchases = [
+  {
+    marker: "linhEmbroideryFramesRecorded",
+    matches: /^khung thêu(?:$|[\s,(–-])/,
+    item: {id: "mat-linh-embroidery-frames", group: "Thêu tay", name: "Khung thêu",
+      price: 38000, qty: 4, note: "Linh mua, thực trả 152.000đ cho 4 khung"}
+  },
+  {
+    marker: "linhBrassMirrorBlanksRecorded",
+    matches: /^phôi gương tròn màu đồng(?:$|[\s,(–-])/,
+    item: {id: "mat-mirror-brass", group: "Thêu tay", name: "Phôi gương tròn màu đồng",
+      price: 24360, qty: 10, note: "Linh mua, thực trả 243.600đ cho 10 cái"}
+  }
+];
+function recordLinhInventoryPurchases(payload) {
+  if (!Array.isArray(payload.materialCatalog)) return payload;
+  return linhInventoryPurchases.reduce((current, {marker, matches, item}) => {
+    if (current[marker]) return current;
+    const existing = current.materialCatalog.some(material => material.id === item.id ||
+      matches.test(String(material.name || "").trim().toLocaleLowerCase("vi")));
+    return {...current, [marker]: true,
+      materialCatalog: existing ? current.materialCatalog : [...current.materialCatalog, item]};
+  }, payload);
 }
 
-async function includeLinhEmbroideryFrames(row) {
+async function includeLinhInventoryPurchases(row) {
   for (let attempt = 0; row && attempt < 4; attempt++) {
-    const payload = addLinhEmbroideryFrames(row.payload);
+    const payload = recordLinhInventoryPurchases(row.payload);
     if (payload === row.payload) return row;
     const [updated] = await api("/rest/v1/sowers_workspace?id=eq.sowers&version=eq." + row.version, {
       method: "PATCH",
@@ -181,7 +188,7 @@ async function openWorkspace() {
   const member = await api("/rest/v1/sowers_members?select=user_id");
   if (!member.length) throw new Error("Tài khoản chưa có quyền SOWERS.");
   pendingKey = "sowers-pending:" + member[0].user_id;
-  const row = await includeLinhEmbroideryFrames(await readWorkspace());
+  const row = await includeLinhInventoryPurchases(await readWorkspace());
   login.hidden = true;
   if (!row) {
     start.hidden = false;
@@ -218,14 +225,14 @@ start.onclick = async () => {
       try {
         [row] = await api("/rest/v1/sowers_workspace", {
           method: "POST", headers: {Prefer: "return=representation"},
-          body: JSON.stringify({id: "sowers", version: 1, payload: addLinhEmbroideryFrames(savedOnDevice)})
+          body: JSON.stringify({id: "sowers", version: 1, payload: recordLinhInventoryPurchases(savedOnDevice)})
         });
       } catch (error) {
         if (error.status !== 409) throw error;
         row = await readWorkspace();
       }
     }
-    useWorkspace(await includeLinhEmbroideryFrames(row));
+    useWorkspace(await includeLinhInventoryPurchases(row));
     start.hidden = true;
     showApp();
   } catch (error) {

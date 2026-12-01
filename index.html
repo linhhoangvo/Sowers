@@ -64,5 +64,5 @@ function editCapital(id){let x=d.capitalExpenses.find(x=>x.id===id)||{id:"",name
 el("capitalNew").onclick=()=>editCapital("");el("capitalCancel").onclick=()=>el("capitalForm").hidden=true;el("capitalForm").onsubmit=e=>{e.preventDefault();let x={id:el("capitalId").value||uid(),name:el("capitalName").value,payer:el("capitalPayer").value,amount:+el("capitalAmount").value,date:el("capitalDate").value,note:el("capitalNote").value};let i=d.capitalExpenses.findIndex(v=>v.id===x.id);if(i>=0)d.capitalExpenses[i]=x;else d.capitalExpenses.push(x);save();el("capitalForm").hidden=true;renderCapital()};renderCapital();
 </script>
 <script src="auth-config.js"></script>
-<script src="operations-v2.js?v=booking-duration"></script>
+<script src="operations-v2.js?v=brass-mirror-inventory"></script>
 </body></html>
