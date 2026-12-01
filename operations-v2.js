@@ -144,11 +144,44 @@ function restoreDraft(row) {
   redraw();
   void flush();
 }
+function addLinhEmbroideryFrames(payload) {
+  const materials = payload.materialCatalog;
+  if (!Array.isArray(materials) || payload.linhEmbroideryFramesRecorded) return payload;
+  const existing = materials.some(item => {
+    const name = (item.name || "").trim().toLocaleLowerCase("vi");
+    return item.id === "mat-linh-embroidery-frames" || /^khung thêu(?:$|[\s,(–-])/.test(name);
+  });
+  const frames = {
+    id: "mat-linh-embroidery-frames",
+    group: "Thêu tay",
+    name: "Khung thêu",
+    price: 38000,
+    qty: 4,
+    note: "Linh mua, thực trả 152.000đ cho 4 khung"
+  };
+  return {...payload, linhEmbroideryFramesRecorded: true, materialCatalog: existing ? materials : [...materials, frames]};
+}
+
+async function includeLinhEmbroideryFrames(row) {
+  for (let attempt = 0; row && attempt < 4; attempt++) {
+    const payload = addLinhEmbroideryFrames(row.payload);
+    if (payload === row.payload) return row;
+    const [updated] = await api("/rest/v1/sowers_workspace?id=eq.sowers&version=eq." + row.version, {
+      method: "PATCH",
+      headers: {Prefer: "return=representation"},
+      body: JSON.stringify({payload, version: Number(row.version) + 1, updated_at: new Date().toISOString()})
+    });
+    if (updated) return updated;
+    row = await readWorkspace();
+  }
+  return row;
+}
+
 async function openWorkspace() {
   const member = await api("/rest/v1/sowers_members?select=user_id");
   if (!member.length) throw new Error("Tài khoản chưa có quyền SOWERS.");
   pendingKey = "sowers-pending:" + member[0].user_id;
-  const row = await readWorkspace();
+  const row = await includeLinhEmbroideryFrames(await readWorkspace());
   login.hidden = true;
   if (!row) {
     start.hidden = false;
@@ -185,14 +218,14 @@ start.onclick = async () => {
       try {
         [row] = await api("/rest/v1/sowers_workspace", {
           method: "POST", headers: {Prefer: "return=representation"},
-          body: JSON.stringify({id: "sowers", version: 1, payload: savedOnDevice})
+          body: JSON.stringify({id: "sowers", version: 1, payload: addLinhEmbroideryFrames(savedOnDevice)})
         });
       } catch (error) {
         if (error.status !== 409) throw error;
         row = await readWorkspace();
       }
     }
-    useWorkspace(row);
+    useWorkspace(await includeLinhEmbroideryFrames(row));
     start.hidden = true;
     showApp();
   } catch (error) {
