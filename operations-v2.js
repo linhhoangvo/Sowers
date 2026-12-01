@@ -19,52 +19,306 @@ function drawPayments(){ensure();const month=$("v2month").value,rows=d.payments.
 $("v2month").value=localDate().slice(0,7);$("v2pdate").value=localDate();$("v2month").onchange=drawPayments;$("v2form").onsubmit=e=>{e.preventDefault();ensure();const b=d.bookings.find(x=>x.id===$("v2bid").value),amount=Number($("v2amount").value),kind=$("v2kind").value;if(!b||!Number.isSafeInteger(amount)||amount<=0)return alert("Kiểm tra booking và số tiền.");if(kind==="refund"&&amount>net(b.id))return alert("Hoàn tiền vượt quá số đã thu.");if(kind!=="refund"&&b.status==="Cancelled")return alert("Booking đã hủy; chỉ ghi nhận hoàn tiền.");if(kind!=="refund"&&net(b.id)+amount>total(b)&&!confirm("Số tiền vượt giá trị booking. Tiếp tục?"))return;d.payments.push({id:uid(),bookingId:b.id,date:$("v2pdate").value,kind,amount,method:$("v2method").value,note:$("v2note").value});save();$("v2amount").value="";$("v2note").value="";render()};
 const overview=document.createElement("div");overview.className="card";overview.innerHTML='<h3>Thực thu theo tháng báo cáo</h3><div class="money" id="v2overview"></div><small>Thu trừ hoàn tiền theo ngày giao dịch; không phải lợi nhuận.</small>';$("s0").append(overview);
 const baseRender=render;render=function(){baseRender();drawCalendar();drawPayments();$("v2overview").textContent=fmt(d.payments.filter(p=>p.date.startsWith($("month").value)).reduce((s,p)=>s+(p.kind==="refund"?-1:1)*Number(p.amount),0))};$("month").onchange=render;
-addTab("10","Đồng bộ",'<h2>Không gian làm việc chung</h2><p>Chế độ đồng bộ thủ công có kiểm tra phiên bản. Dữ liệu cũ vẫn lưu trên thiết bị; sao lưu trước khi tải dữ liệu chung. Chỉ nhập thông tin khách hàng sau khi cấu hình bảo mật và kiểm thử.</p><form class="card" id="v2login"><div class="field"><label>Email<input id="v2email" type="email" autocomplete="username" required></label></div><div class="field"><label>Mật khẩu<input id="v2pass" type="password" autocomplete="current-password" required></label></div><button>Đăng nhập</button></form><div class="row"><button id="v2pull" disabled>Tải dữ liệu chung</button><button id="v2push" disabled>Đẩy dữ liệu lên</button><button id="v2logout" class="secondary" disabled>Đăng xuất</button></div><p id="v2syncStatus" role="status"></p>');
-const cfg=window.SOWERS_AUTH_CONFIG||{},url=String(cfg.url||"").replace(/\/+$/,""),keyAuth=String(cfg.anonKey||"");let token="",version=null,checked=false,busy=false;const valid=/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)&&keyAuth.length>20;
-function msg(s){$("v2syncStatus").textContent=s}
-function controls(){const active=!!token&&!busy;$("v2pull").disabled=!active;$("v2push").disabled=!active||!checked;$("v2logout").disabled=!active;$("v2login").querySelector("button").disabled=busy||!!token||!valid}
-async function api(path,opts={}){const res=await fetch(url+path,{...opts,headers:{apikey:keyAuth,...(token?{Authorization:"Bearer "+token}:{}),"Content-Type":"application/json",...(opts.headers||{})}});if(!res.ok)throw Error("Yêu cầu thất bại (HTTP "+res.status+"). Kiểm tra tài khoản, quyền và cấu hình.");return res.status===204?null:res.json()}
-async function run(fn){if(busy)return;busy=true;controls();try{await fn()}catch(e){msg(e.message||"Không thể đồng bộ.")}finally{busy=false;controls()}}
-$("v2login").onsubmit=e=>{e.preventDefault();run(async()=>{if(!valid)throw Error("Chưa cấu hình Supabase.");let data;try{data=await api("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:$("v2email").value,password:$("v2pass").value})})}finally{$("v2pass").value=""}token=data.access_token;checked=false;version=null;msg("Đã đăng nhập. Hãy tải/kiểm tra dữ liệu chung trước khi đẩy.")})};
-function backup(){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:"application/json"}));a.href=u;a.download="sowers-before-sync.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-function usable(x){return x&&Array.isArray(x.workshops)&&Array.isArray(x.bookings)&&Array.isArray(x.expenses)&&Array.isArray(x.teamTasks)&&Array.isArray(x.materialCatalog)&&Array.isArray(x.capitalExpenses)&&x.checks&&typeof x.checks==="object"}
-$("v2pull").onclick=()=>run(async()=>{checked=false;const member=await api("/rest/v1/sowers_members?select=user_id");if(!member.length)throw Error("Tài khoản chưa được cấp quyền Sowers.");const rows=await api("/rest/v1/sowers_workspace?id=eq.sowers&select=version,payload");if(!rows.length){version=null;checked=true;msg("Database chưa có dữ liệu. Có thể đẩy bản trên thiết bị này làm dữ liệu ban đầu.");return}const r=rows[0];if(!usable(r.payload))throw Error("Dữ liệu chung không hợp lệ; không thay đổi dữ liệu cục bộ.");if(!confirm("Tải dữ liệu chung sẽ thay dữ liệu trên thiết bị này. Tạo bản sao lưu trước khi tiếp tục?"))return;backup();d=r.payload;ensure();save();render();teamRender();matRender();renderCapital();version=r.version;checked=true;msg("Đã tải phiên bản "+version+".")});
-$("v2push").onclick=()=>run(async()=>{if(!checked)return;if(!confirm("Đẩy toàn bộ dữ liệu trên thiết bị lên không gian chung?"))return;ensure();let rows;if(version===null){rows=await api("/rest/v1/sowers_workspace",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({id:"sowers",version:1,payload:d})})}else{rows=await api("/rest/v1/sowers_workspace?id=eq.sowers&version=eq."+encodeURIComponent(version),{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({version:Number(version)+1,payload:d,updated_at:new Date().toISOString()})})}if(!rows?.length){checked=false;throw Error("Có phiên bản mới hoặc quyền không đủ. Sao lưu và kiểm tra dữ liệu chung trước khi thử lại.")}version=rows[0].version;msg("Đã lưu phiên bản "+version+".")});
-$("v2logout").onclick=()=>run(async()=>{try{await api("/auth/v1/logout",{method:"POST"})}finally{token="";version=null;checked=false;msg("Đã kết thúc phiên đăng nhập trong trình duyệt. Dữ liệu cục bộ vẫn còn.")}});
-msg(valid?"Đăng nhập bằng tài khoản đã được cấp quyền.":"Chưa có cấu hình Supabase hợp lệ.");controls();render();
+
+const config = window.SOWERS_AUTH_CONFIG || {};
+const app = document.querySelector("main");
+const savedOnDevice = deep(d);
+const entry = document.createElement("div");
+entry.className = "card";
+entry.style.cssText = "max-width:420px;margin:30px auto";
+entry.innerHTML = `
+  <h2>Đăng nhập SOWERS</h2>
+  <form id="sowers-login">
+    <div class="field"><label>Email<input type="email" autocomplete="username" required></label></div>
+    <div class="field"><label>Mật khẩu<input type="password" autocomplete="current-password" required></label></div>
+    <button>Đăng nhập</button>
+  </form>
+  <button id="sowers-start" hidden>Dùng dữ liệu trên máy này</button>
+  <p id="sowers-entry-status" role="status"></p>`;
+app.before(entry);
+app.hidden = true;
+const toolbar = document.createElement("div");
+toolbar.className = "row";
+toolbar.innerHTML = `
+  <p id="sowers-status" role="status" aria-live="polite"></p>
+  <button id="sowers-retry" class="secondary" hidden>Thử lưu lại</button>
+  <button id="sowers-latest" class="secondary" hidden>Tải bản chung và lưu bản nháp</button>
+  <button id="sowers-logout" class="secondary">Đăng xuất</button>`;
+app.prepend(toolbar);
+let session, base, version, pendingKey, saving = false, editing = false, refreshing = false, revision = 0;
+const login = $("sowers-login");
+const start = $("sowers-start");
+const retry = $("sowers-retry");
+const latest = $("sowers-latest");
+const logout = $("sowers-logout");
+const status = message => ($(app.hidden ? "sowers-entry-status" : "sowers-status").textContent = message);
+const configured = /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url) && !!config.anonKey;
+async function request(path, options = {}, access = session?.access_token) {
+  const response = await fetch(config.url + path, {
+    ...options,
+    headers: {
+      apikey: config.anonKey,
+      "Content-Type": "application/json",
+      ...(access ? {Authorization: "Bearer " + access} : {}),
+      ...options.headers
+    }
+  });
+  if (!response.ok) {
+    const error = new Error("Không kết nối được với SOWERS (HTTP " + response.status + ").");
+    error.status = response.status;
+    throw error;
+  }
+  return response.status === 204 ? null : response.json();
+}
+async function api(path, options) {
+  if (session?.refresh_token && Date.now() >= session.expiresAt) {
+    installSession(await request("/auth/v1/token?grant_type=refresh_token", {
+      method: "POST", body: JSON.stringify({refresh_token: session.refresh_token})
+    }, ""));
+  }
+  return request(path, options);
+}
+function installSession(data) {
+  session = {...data, expiresAt: Date.now() + ((data.expires_in || 3600) - 60) * 1000};
+}
+async function readWorkspace() {
+  const [row] = await api("/rest/v1/sowers_workspace?id=eq.sowers&select=version,payload");
+  if (row && !Array.isArray(row.payload.payments)) row.payload.payments = [];
+  return row;
+}
+function redraw() {
+  ensure();
+  render();
+  teamRender();
+  matRender();
+  renderCapital();
+}
+function useWorkspace(row) {
+  base = deep(row.payload);
+  d = deep(row.payload);
+  version = row.version;
+  redraw();
+}
+function showApp() {
+  entry.hidden = true;
+  app.hidden = false;
+  status("Đã kết nối · Tự động lưu");
+}
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+  }
+  return value;
+}
+const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+function combine(original, draft, remote) {
+  if (equal(original, draft)) return remote;
+  if (equal(original, remote) || equal(draft, remote)) return draft;
+  if ([original, draft, remote].every(value => Array.isArray(value) && value.every(item => item && typeof item.id === "string"))) {
+    const maps = [original, draft, remote].map(list => new Map(list.map(item => [item.id, item])));
+    const ids = new Set([...maps[2].keys(), ...maps[1].keys(), ...maps[0].keys()]);
+    return [...ids].map(id => combine(...maps.map(map => map.get(id)))).filter(item => item !== undefined);
+  }
+  if ([original, draft, remote].every(value => value && typeof value === "object" && !Array.isArray(value))) {
+    const keys = new Set([...Object.keys(remote), ...Object.keys(draft), ...Object.keys(original)]);
+    return Object.fromEntries([...keys].map(key => [key, combine(original[key], draft[key], remote[key])]).filter(([, value]) => value !== undefined));
+  }
+  const error = new Error("Cùng một mục đã được sửa ở máy khác. Hãy tải bản chung và giữ bản nháp để đối chiếu.");
+  error.conflict = true;
+  throw error;
+}
+function writeDraft() {
+  localStorage.setItem(pendingKey, JSON.stringify({base, payload: d}));
+}
+function clearDraft() {
+  localStorage.removeItem(pendingKey);
+}
+function restoreDraft(row) {
+  const draft = JSON.parse(localStorage.getItem(pendingKey) || "null");
+  useWorkspace(row);
+  if (!draft?.base || !draft?.payload) return;
+  base = draft.base;
+  d = draft.payload;
+  editing = true;
+  redraw();
+  void flush();
+}
+async function openWorkspace() {
+  const member = await api("/rest/v1/sowers_members?select=user_id");
+  if (!member.length) throw new Error("Tài khoản chưa có quyền SOWERS.");
+  pendingKey = "sowers-pending:" + member[0].user_id;
+  const row = await readWorkspace();
+  login.hidden = true;
+  if (!row) {
+    start.hidden = false;
+    status("Kho chung đang trống. Chỉ dùng nút bên dưới trên máy có dữ liệu đầy đủ nhất.");
+    return;
+  }
+  showApp();
+  restoreDraft(row);
+}
+login.onsubmit = async event => {
+  event.preventDefault();
+  const [email, password, button] = login.elements;
+  button.disabled = true;
+  try {
+    const data = await request("/auth/v1/token?grant_type=password", {
+      method: "POST", body: JSON.stringify({email: email.value.trim(), password: password.value})
+    }, "");
+    installSession(data);
+    await openWorkspace();
+  } catch (error) {
+    session = null;
+    status(error.status === 400 ? "Email hoặc mật khẩu chưa đúng." : error.message);
+  } finally {
+    password.value = "";
+    button.disabled = false;
+  }
+};
+start.onclick = async () => {
+  start.disabled = true;
+  try {
+    let row = await readWorkspace();
+    if (!row) {
+      if (!confirm("Dùng dữ liệu trên máy này làm bản chung đầu tiên cho Linh và Vân?")) return;
+      try {
+        [row] = await api("/rest/v1/sowers_workspace", {
+          method: "POST", headers: {Prefer: "return=representation"},
+          body: JSON.stringify({id: "sowers", version: 1, payload: savedOnDevice})
+        });
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        row = await readWorkspace();
+      }
+    }
+    useWorkspace(row);
+    start.hidden = true;
+    showApp();
+  } catch (error) {
+    status(error.message);
+  } finally {
+    start.disabled = false;
+  }
+};
+window.sowersSave = () => {
+  if (app.hidden || !base) return;
+  revision++;
+  editing = true;
+  try { writeDraft(); } catch { status("Không thể giữ bản nháp trên máy."); }
+  void flush();
+};
+async function flush() {
+  if (saving || !editing || app.hidden) return;
+  saving = true;
+  logout.disabled = true;
+  retry.hidden = latest.hidden = true;
+  status("Đang lưu…");
+  try {
+    while (editing) {
+      const draft = deep(d);
+      const observedRevision = revision;
+      let committed;
+      for (let attempt = 0; attempt < 4 && !committed; attempt++) {
+        const remote = await readWorkspace();
+        if (!remote) throw new Error("Chưa tìm thấy dữ liệu chung.");
+        const payload = combine(base, draft, remote.payload);
+        if (equal(payload, remote.payload)) {
+          committed = remote;
+          break;
+        }
+        [committed] = await api("/rest/v1/sowers_workspace?id=eq.sowers&version=eq." + remote.version, {
+          method: "PATCH", headers: {Prefer: "return=representation"},
+          body: JSON.stringify({version: Number(remote.version) + 1, payload, updated_at: new Date().toISOString()})
+        });
+      }
+      if (!committed) throw new Error("Dữ liệu đang được cập nhật. Hãy thử lưu lại.");
+      if (revision === observedRevision) {
+        useWorkspace(committed);
+        editing = false;
+        clearDraft();
+      } else {
+        base = deep(draft);
+        writeDraft();
+      }
+    }
+    status("Đã lưu vào SOWERS");
+  } catch (error) {
+    status(error.message + " Thay đổi vẫn đang ở bản nháp.");
+    retry.hidden = !!error.conflict;
+    latest.hidden = !error.conflict;
+  } finally {
+    saving = false;
+    logout.disabled = false;
+  }
+}
+retry.onclick = () => void flush();
+latest.onclick = async () => {
+  try {
+    const row = await readWorkspace();
+    if (!row) throw new Error("Chưa tìm thấy dữ liệu chung.");
+    $("export").click();
+    useWorkspace(row);
+    editing = false;
+    clearDraft();
+    latest.hidden = true;
+    status("Đã tải bản chung. Bản nháp đã được xuất thành tệp JSON.");
+  } catch (error) {
+    status(error.message);
+  }
+};
+logout.onclick = async () => {
+  if (editing && !confirm("Còn thay đổi chưa lưu lên SOWERS. Giữ bản nháp trên máy và đăng xuất?")) return;
+  logout.disabled = true;
+  try { await api("/auth/v1/logout", {method: "POST"}); } catch {}
+  location.reload();
+};
+async function refreshWorkspace() {
+  if (app.hidden || saving || editing || refreshing || document.hidden || app.contains(document.activeElement)) return;
+  const openForm = ["bf", "wf", "taskForm", "matForm", "capitalForm"].some(id => $(id) && $(id).getClientRects().length);
+  if (openForm) return;
+  refreshing = true;
+  try {
+    const row = await readWorkspace();
+    if (!saving && !editing && !app.contains(document.activeElement) && row && row.version !== version) useWorkspace(row);
+  } catch {} finally {
+    refreshing = false;
+  }
+}
+window.addEventListener("focus", refreshWorkspace);
+setInterval(refreshWorkspace, 15000);
+
 const activation = new URLSearchParams(location.hash.slice(1));
 const activationToken = activation.get("access_token");
-if (valid && activationToken && ["invite", "recovery"].includes(activation.get("type"))) {
+if (configured && activationToken && ["invite", "recovery"].includes(activation.get("type"))) {
   history.replaceState(null, "", location.pathname + location.search);
-  document.querySelector('[data-tab="10"]').click();
+  login.hidden = true;
   const form = document.createElement("form");
-  form.className = "card";
   form.innerHTML = '<div class="field"><label>Mật khẩu mới<input type="password" autocomplete="new-password" minlength="8" required></label></div><button>Lưu mật khẩu</button>';
-  $("v2login").before(form);
-  $("v2login").hidden = true;
-  msg("Đặt mật khẩu để kích hoạt tài khoản SOWERS.");
-  form.onsubmit = event => {
+  login.before(form);
+  status("Đặt mật khẩu để kích hoạt tài khoản SOWERS.");
+  form.onsubmit = async event => {
     event.preventDefault();
-    run(async () => {
-      const button = form.querySelector("button");
-      const input = form.querySelector("input");
-      button.disabled = true;
-      try {
-        await api("/auth/v1/user", {
-          method: "PUT",
-          headers: {Authorization: "Bearer " + activationToken},
-          body: JSON.stringify({password: input.value})
-        });
-        token = activationToken;
-        form.remove();
-        $("v2login").hidden = false;
-        msg("Đã đặt mật khẩu. Chọn Tải dữ liệu chung để bắt đầu.");
-      } finally {
-        input.value = "";
-        button.disabled = false;
-      }
-    });
+    const [password, button] = form.elements;
+    button.disabled = true;
+    try {
+      const user = await request("/auth/v1/user", {
+        method: "PUT", body: JSON.stringify({password: password.value})
+      }, activationToken);
+      login.elements[0].value = user.email || "";
+      form.remove();
+      login.hidden = false;
+      status("Đã đặt mật khẩu. Hãy đăng nhập để bắt đầu.");
+    } catch (error) {
+      status(error.message);
+    } finally {
+      password.value = "";
+      button.disabled = false;
+    }
   };
+} else if (!configured) {
+  login.querySelector("button").disabled = true;
+  status("Chưa cấu hình Supabase.");
 }
-
+render();
 })();
