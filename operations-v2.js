@@ -169,9 +169,32 @@ function recordLinhInventoryPurchases(payload) {
   }, payload);
 }
 
-async function includeLinhInventoryPurchases(row) {
+const linhCapitalExpensesDec2026 = [
+  {id: "caplinh-2026-10-30-poster-flyer", name: "In poster và flyer", payer: "Linh", amount: 205000, date: "2026-10-30", note: ""},
+  {id: "caplinh-2026-12-26-poster-a4", name: "In poster A4", payer: "Linh", amount: 262000, date: "2026-12-26", note: ""},
+  {id: "caplinh-2026-12-31-menu-a5-stand", name: "Giá treo Menu A5", payer: "Linh", amount: 120000, date: "2026-12-31", note: ""}
+];
+function recordLinhCapitalExpenses(payload) {
+  if (payload.linhCapitalExpensesDec2026Recorded || !Array.isArray(payload.capitalExpenses)) return payload;
+  const normalize = value => String(value || "").normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase("vi");
+  const capitalExpenses = [...payload.capitalExpenses];
+  for (const item of linhCapitalExpensesDec2026) {
+    if (!capitalExpenses.some(existing => existing.id === item.id ||
+        (normalize(existing.payer) === normalize(item.payer) &&
+        normalize(existing.name) === normalize(item.name) &&
+        Number(existing.amount) === item.amount && existing.date === item.date))) {
+      capitalExpenses.push({...item});
+    }
+  }
+  return {...payload, capitalExpenses, linhCapitalExpensesDec2026Recorded: true};
+}
+function recordLinhPurchases(payload) {
+  return recordLinhCapitalExpenses(recordLinhInventoryPurchases(payload));
+}
+
+async function includeLinhPurchases(row) {
   for (let attempt = 0; row && attempt < 4; attempt++) {
-    const payload = recordLinhInventoryPurchases(row.payload);
+    const payload = recordLinhPurchases(row.payload);
     if (payload === row.payload) return row;
     const [updated] = await api("/rest/v1/sowers_workspace?id=eq.sowers&version=eq." + row.version, {
       method: "PATCH",
@@ -188,7 +211,7 @@ async function openWorkspace() {
   const member = await api("/rest/v1/sowers_members?select=user_id");
   if (!member.length) throw new Error("Tài khoản chưa có quyền SOWERS.");
   pendingKey = "sowers-pending:" + member[0].user_id;
-  const row = await includeLinhInventoryPurchases(await readWorkspace());
+  const row = await includeLinhPurchases(await readWorkspace());
   login.hidden = true;
   if (!row) {
     start.hidden = false;
@@ -225,14 +248,14 @@ start.onclick = async () => {
       try {
         [row] = await api("/rest/v1/sowers_workspace", {
           method: "POST", headers: {Prefer: "return=representation"},
-          body: JSON.stringify({id: "sowers", version: 1, payload: recordLinhInventoryPurchases(savedOnDevice)})
+          body: JSON.stringify({id: "sowers", version: 1, payload: recordLinhPurchases(savedOnDevice)})
         });
       } catch (error) {
         if (error.status !== 409) throw error;
         row = await readWorkspace();
       }
     }
-    useWorkspace(await includeLinhInventoryPurchases(row));
+    useWorkspace(await includeLinhPurchases(row));
     start.hidden = true;
     showApp();
   } catch (error) {
