@@ -1,0 +1,14 @@
+{
+  "name": "sowers-crm",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-31",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sowers-db",
+      "database_id": "bb94bbad-cf57-4b71-86ed-e63a77f75deb"
+    }
+  ]
+}
