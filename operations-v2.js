@@ -29,9 +29,12 @@ entry.style.cssText = "max-width:420px;margin:30px auto";
 entry.innerHTML = `
   <h2>Đăng nhập SOWERS</h2>
   <form id="sowers-login">
-    <div class="field"><label>Email<input type="email" autocomplete="username" required></label></div>
-    <div class="field"><label>Mật khẩu<input type="password" autocomplete="current-password" required></label></div>
-    <button>Đăng nhập</button>
+    <div class="field"><label>Email<input type="email" autocomplete="email" required></label></div>
+    <button>Gửi link đăng nhập</button>
+  </form>
+  <form id="sowers-otp" hidden>
+    <div class="field"><label>Mã xác thực (nếu email có mã)<input type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" required></label></div>
+    <button>Xác thực</button>
   </form>
   <button id="sowers-start" hidden>Dùng dữ liệu trên máy này</button>
   <p id="sowers-entry-status" role="status"></p>`;
@@ -47,6 +50,9 @@ toolbar.innerHTML = `
 app.prepend(toolbar);
 let session, base, version, pendingKey, saving = false, editing = false, refreshing = false, revision = 0;
 const login = $("sowers-login");
+const otp = $("sowers-otp");
+const sessionKey = "sowers-email-session:" + config.url;
+let requestedEmail = "";
 const start = $("sowers-start");
 const retry = $("sowers-retry");
 const latest = $("sowers-latest");
@@ -68,7 +74,8 @@ async function request(path, options = {}, access = session?.access_token) {
     error.status = response.status;
     throw error;
   }
-  return response.status === 204 ? null : response.json();
+  const body = response.status === 204 ? "" : await response.text();
+  return body ? JSON.parse(body) : null;
 }
 async function api(path, options) {
   if (session?.refresh_token && Date.now() >= session.expiresAt) {
@@ -79,7 +86,25 @@ async function api(path, options) {
   return request(path, options);
 }
 function installSession(data) {
-  session = {...data, expiresAt: Date.now() + ((data.expires_in || 3600) - 60) * 1000};
+  if (!data?.access_token || !data?.refresh_token) throw new Error("Phiên đăng nhập không hợp lệ.");
+  session = {access_token: data.access_token, refresh_token: data.refresh_token,
+    expiresAt: Date.now() + (Math.max(0, Number(data.expires_in || 3600) - 60)) * 1000};
+  try { sessionStorage.setItem(sessionKey, JSON.stringify(session)); } catch {}
+}
+function discardSession() {
+  session = null;
+  try { sessionStorage.removeItem(sessionKey); } catch {}
+}
+async function finishEmailLogin(data) {
+  installSession(data);
+  await openWorkspace();
+  otp.hidden = true;
+}
+function loginFailed(message) {
+  discardSession();
+  login.hidden = false;
+  start.hidden = true;
+  status(message);
 }
 async function readWorkspace() {
   const [row] = await api("/rest/v1/sowers_workspace?id=eq.sowers&select=version,payload");
@@ -223,19 +248,39 @@ async function openWorkspace() {
 }
 login.onsubmit = async event => {
   event.preventDefault();
-  const [email, password, button] = login.elements;
+  const [email, button] = login.elements;
+  button.disabled = true;
+  otp.hidden = true;
+  try {
+    const address = email.value.trim();
+    const redirect = new URL("./", location.href).href;
+    await request("/auth/v1/otp?redirect_to=" + encodeURIComponent(redirect), {
+      method: "POST", body: JSON.stringify({email: address, create_user: false})
+    }, "");
+    requestedEmail = address;
+    otp.hidden = false;
+    status("Kiểm tra hộp thư email (kể cả Spam) và mở link đăng nhập. Nếu nhận được mã, nhập mã bên dưới.");
+  } catch (error) {
+    status(error.status === 429 ? "Vui lòng chờ một phút trước khi gửi lại." :
+      "Không thể gửi link. Hãy kiểm tra email đã được cấp quyền hoặc thử lại sau.");
+  } finally {
+    button.disabled = false;
+  }
+};
+otp.onsubmit = async event => {
+  event.preventDefault();
+  const [code, button] = otp.elements;
+  if (!requestedEmail) return;
   button.disabled = true;
   try {
-    const data = await request("/auth/v1/token?grant_type=password", {
-      method: "POST", body: JSON.stringify({email: email.value.trim(), password: password.value})
+    const data = await request("/auth/v1/verify", {
+      method: "POST", body: JSON.stringify({email: requestedEmail, token: code.value.trim(), type: "email"})
     }, "");
-    installSession(data);
-    await openWorkspace();
+    await finishEmailLogin(data);
   } catch (error) {
-    session = null;
-    status(error.status === 400 ? "Email hoặc mật khẩu chưa đúng." : error.message);
+    loginFailed(error.status === 400 || error.status === 403 ? "Mã xác thực không đúng hoặc đã hết hạn." : error.message);
   } finally {
-    password.value = "";
+    code.value = "";
     button.disabled = false;
   }
 };
@@ -334,6 +379,7 @@ logout.onclick = async () => {
   if (editing && !confirm("Còn thay đổi chưa lưu lên SOWERS. Giữ bản nháp trên máy và đăng xuất?")) return;
   logout.disabled = true;
   try { await api("/auth/v1/logout", {method: "POST"}); } catch {}
+  discardSession();
   location.reload();
 };
 async function refreshWorkspace() {
@@ -351,37 +397,51 @@ async function refreshWorkspace() {
 window.addEventListener("focus", refreshWorkspace);
 setInterval(refreshWorkspace, 15000);
 
-const activation = new URLSearchParams(location.hash.slice(1));
-const activationToken = activation.get("access_token");
-if (configured && activationToken && ["invite", "recovery"].includes(activation.get("type"))) {
-  history.replaceState(null, "", location.pathname + location.search);
-  login.hidden = true;
-  const form = document.createElement("form");
-  form.innerHTML = '<div class="field"><label>Mật khẩu mới<input type="password" autocomplete="new-password" minlength="8" required></label></div><button>Lưu mật khẩu</button>';
-  login.before(form);
-  status("Đặt mật khẩu để kích hoạt tài khoản SOWERS.");
-  form.onsubmit = async event => {
-    event.preventDefault();
-    const [password, button] = form.elements;
-    button.disabled = true;
-    try {
-      const user = await request("/auth/v1/user", {
-        method: "PUT", body: JSON.stringify({password: password.value})
-      }, activationToken);
-      login.elements[0].value = user.email || "";
-      form.remove();
-      login.hidden = false;
-      status("Đã đặt mật khẩu. Hãy đăng nhập để bắt đầu.");
-    } catch (error) {
-      status(error.message);
-    } finally {
-      password.value = "";
-      button.disabled = false;
+async function initializeEmailLogin() {
+  const activation = new URLSearchParams(location.hash.slice(1));
+  const query = new URLSearchParams(location.search);
+  const activationToken = activation.get("access_token");
+  const hasAuthError = activation.has("error") || activation.has("error_code") ||
+    query.has("error") || query.has("error_code");
+  if (!configured) {
+    login.querySelector("button").disabled = true;
+    status("Chưa cấu hình Supabase.");
+    return;
+  }
+  if (activationToken || hasAuthError) {
+    history.replaceState(null, "", location.pathname);
+    if (hasAuthError) {
+      loginFailed("Link đăng nhập không hợp lệ hoặc đã hết hạn. Hãy yêu cầu link mới.");
+      return;
     }
-  };
-} else if (!configured) {
-  login.querySelector("button").disabled = true;
-  status("Chưa cấu hình Supabase.");
+    login.querySelector("button").disabled = true;
+    try {
+      status("Đang xác thực email…");
+      await finishEmailLogin({
+        access_token: activationToken,
+        refresh_token: activation.get("refresh_token"),
+        expires_in: Number(activation.get("expires_in")) || 3600
+      });
+    } catch (error) {
+      loginFailed(error.message);
+    } finally {
+      login.querySelector("button").disabled = false;
+    }
+    return;
+  }
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(sessionKey) || "null");
+    if (!cached?.access_token || !cached?.refresh_token || !Number.isFinite(cached.expiresAt)) return;
+    session = cached;
+    login.querySelector("button").disabled = true;
+    status("Đang khôi phục phiên đăng nhập…");
+    await openWorkspace();
+  } catch {
+    loginFailed("Phiên đăng nhập đã hết hạn. Hãy yêu cầu link mới.");
+  } finally {
+    login.querySelector("button").disabled = false;
+  }
 }
+void initializeEmailLogin();
 render();
 })();
